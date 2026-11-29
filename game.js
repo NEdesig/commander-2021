@@ -242,6 +242,10 @@ function ensureNodeData() {
     if (!Array.isArray(node.history)) {
       node.history = [];
     }
+
+    if (typeof node.lastDevelopmentDay !== "number") {
+      node.lastDevelopmentDay = -1;
+    }
   });
 
   if (!Array.isArray(state.events)) {
@@ -250,6 +254,10 @@ function ensureNodeData() {
 
   if (!Array.isArray(state.achievements)) {
     state.achievements = [];
+  }
+
+  if (typeof state.diplomacy !== "number") {
+    state.diplomacy = 0;
   }
 }
 
@@ -384,6 +392,10 @@ function selectNode(id) {
           Открыть подробную карточку →
         </button>
 
+        <button onclick="openDevelopment('${node.id}')">
+          Развитие региона →
+        </button>
+
         <button onclick="startTerritorialInitiative('${node.id}')">
           Территориальная инициатива
         </button>
@@ -452,7 +464,7 @@ window.openNodeDetails = id => {
 
         </div>
 
-        <h3>История статуса</h3>
+        <h3>История статуса и развития</h3>
         ${history}
 
         <button
@@ -579,8 +591,6 @@ window.resolveTerritorialInitiative = id => {
   state.budget -= 8;
   state.diplomacy++;
 
-  // Условный показатель политической приемлемости.
-  // Это не модель реального поведения населения.
   const score =
     node.localSupport * 0.45 +
     node.stability * 0.20 +
@@ -588,7 +598,6 @@ window.resolveTerritorialInitiative = id => {
     state.support * 0.15;
 
   const roll = Math.random() * 100;
-  const previousSide = node.side;
 
   if (score >= 58 && roll <= score) {
     node.side = "ru";
@@ -602,12 +611,12 @@ window.resolveTerritorialInitiative = id => {
     recordNodeHistory(
       node,
       "Согласованное изменение статуса",
-      "В рамках альтернативного сценария достигнуто условное соглашение об изменении административного статуса."
+      "В альтернативном сценарии достигнуто условное соглашение об изменении административного статуса."
     );
 
     addEvent(
       "Изменение игрового статуса",
-      `${node.name}: достигнуто условное соглашение об изменении административного статуса. Международные отношения ухудшились.`
+      `${node.name}: достигнуто условное соглашение об изменении административного статуса.`
     );
 
     showToast("Инициатива завершилась успешно");
@@ -663,6 +672,198 @@ window.resolveTerritorialInitiative = id => {
   if (state.selected) {
     selectNode(state.selected);
   }
+};
+
+
+// =============================
+// РАЗВИТИЕ ИГРОВЫХ РЕГИОНОВ
+// =============================
+
+const developmentActions = {
+  investment: {
+    name: "Инвестиционная программа",
+    cost: 6,
+    support: 2,
+    stability: 3,
+    infra: 3,
+    relations: 0,
+    description: "Финансирование местных гражданских проектов."
+  },
+
+  infrastructure: {
+    name: "Развитие инфраструктуры",
+    cost: 8,
+    support: 1,
+    stability: 3,
+    infra: 8,
+    relations: 0,
+    description: "Модернизация коммунальных систем и общественных объектов."
+  },
+
+  social: {
+    name: "Социальная программа",
+    cost: 5,
+    support: 7,
+    stability: 2,
+    infra: 0,
+    relations: 0,
+    description: "Поддержка образования, здравоохранения и социальных учреждений."
+  },
+
+  dialogue: {
+    name: "Гражданский диалог",
+    cost: 4,
+    support: 4,
+    stability: 2,
+    infra: 0,
+    relations: 2,
+    description: "Открытые общественные консультации и обсуждение местных потребностей."
+  }
+};
+
+window.openDevelopment = id => {
+  const node = getNode(id);
+  if (!node) return;
+
+  const available =
+    node.lastDevelopmentDay !== state.day;
+
+  const actions = Object.entries(developmentActions)
+    .map(([key, action]) => `
+      <div class="news-item">
+
+        <h3>${action.name}</h3>
+
+        <p>${action.description}</p>
+
+        <p class="muted">
+          Стоимость: ${action.cost} млрд ₽
+        </p>
+
+        <p>
+          Поддержка: +${action.support} ·
+          Стабильность: +${action.stability} ·
+          Инфраструктура: +${action.infra}
+          ${action.relations ? ` · Отношения: +${action.relations}` : ""}
+        </p>
+
+        <button
+          class="modal-action"
+          ${!available ? "disabled" : ""}
+          onclick="developNode('${id}', '${key}')">
+          Запустить программу
+        </button>
+
+      </div>
+    `).join("");
+
+  openModal(
+    `Развитие: ${node.name}`,
+    `
+      <div class="modal-content">
+
+        <p>
+          Выбирай гражданские программы для улучшения
+          качества жизни и устойчивости игрового региона.
+        </p>
+
+        <div class="modal-grid">
+
+          <div class="modal-stat">
+            <small>Местная поддержка</small>
+            <b>${node.localSupport}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Стабильность</small>
+            <b>${node.stability}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Инфраструктура</small>
+            <b>${node.infra}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Бюджет</small>
+            <b>${state.budget} млрд ₽</b>
+          </div>
+
+        </div>
+
+        ${
+          available
+            ? actions
+            : '<p class="muted">Сегодня ты уже проводил программу развития этого узла. Следующее действие будет доступно завтра.</p>'
+        }
+
+        <button
+          class="modal-action secondary"
+          onclick="closeModal()">
+          Закрыть
+        </button>
+
+      </div>
+    `
+  );
+};
+
+window.developNode = (id, kind) => {
+  const node = getNode(id);
+  const action = developmentActions[kind];
+
+  if (!node || !action) return;
+
+  if (node.lastDevelopmentDay === state.day) {
+    showToast("Сегодня этот узел уже развивался");
+    return;
+  }
+
+  if (state.budget < action.cost) {
+    showToast("Недостаточно средств");
+    return;
+  }
+
+  state.budget -= action.cost;
+
+  node.localSupport = clamp(
+    node.localSupport + action.support
+  );
+
+  node.stability = clamp(
+    node.stability + action.stability
+  );
+
+  node.infra = clamp(
+    node.infra + action.infra
+  );
+
+  state.relations = clamp(
+    state.relations + action.relations
+  );
+
+  node.lastDevelopmentDay = state.day;
+
+  recordNodeHistory(
+    node,
+    action.name,
+    `${action.description} Местная поддержка: ${node.localSupport}%, стабильность: ${node.stability}%, инфраструктура: ${node.infra}%.`
+  );
+
+  addEvent(
+    "Развитие региона",
+    `${node.name}: запущена программа «${action.name}».`
+  );
+
+  closeModal();
+  render();
+  autoSave();
+
+  if (state.selected) {
+    selectNode(state.selected);
+  }
+
+  showToast("Программа успешно запущена");
 };
 
 
@@ -866,7 +1067,6 @@ function aiDecision() {
     state.aiMood
   );
 
-  // ИИ постепенно меняет общественные показатели узлов.
   state.nodes.forEach(node => {
     if (node.side === "ua" || node.side === "neutral") {
       node.stability = clamp(
