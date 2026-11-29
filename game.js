@@ -1,7 +1,9 @@
 
 /* COMMANDER: 2021 — abstract, fictionalized strategy simulation.
-   The map is geographic context only. Settlement nodes and control changes are fictional game abstractions,
-   not real-world military objectives or operational guidance. */
+   Geographic map is context only. All settlement nodes and status changes
+   are fictional game abstractions. Territorial initiatives are political,
+   diplomatic and civic processes, not military operations.
+*/
 
 const $ = id => document.getElementById(id);
 const START = new Date(Date.UTC(2021, 0, 1));
@@ -43,6 +45,8 @@ const state = {
       pop: 20000,
       stability: 82,
       infra: 76,
+      localSupport: 78,
+      history: [],
       desc: "Игровая отметка фактического контроля РФ на начало сценария. Международно признанный статус полуострова отличается от фактического контроля."
     },
     {
@@ -55,6 +59,8 @@ const state = {
       pop: 30000,
       stability: 67,
       infra: 62,
+      localSupport: 34,
+      history: [],
       desc: "Вымышленный населённый пункт восточного игрового театра."
     },
     {
@@ -67,6 +73,8 @@ const state = {
       pop: 20000,
       stability: 61,
       infra: 55,
+      localSupport: 52,
+      history: [],
       desc: "Абстрактный игровой узел, не соответствующий конкретному реальному населённому пункту."
     },
     {
@@ -79,6 +87,8 @@ const state = {
       pop: 20000,
       stability: 70,
       infra: 66,
+      localSupport: 29,
+      history: [],
       desc: "Вымышленный населённый пункт южного игрового театра."
     },
     {
@@ -91,6 +101,8 @@ const state = {
       pop: 30000,
       stability: 72,
       infra: 71,
+      localSupport: 24,
+      history: [],
       desc: "Вымышленный населённый пункт северного игрового театра."
     },
     {
@@ -103,6 +115,8 @@ const state = {
       pop: 30000,
       stability: 74,
       infra: 73,
+      localSupport: 22,
+      history: [],
       desc: "Вымышленный населённый пункт центрального игрового театра."
     },
     {
@@ -115,6 +129,8 @@ const state = {
       pop: 20000,
       stability: 78,
       infra: 77,
+      localSupport: 18,
+      history: [],
       desc: "Вымышленный населённый пункт западного игрового театра."
     },
     {
@@ -127,7 +143,9 @@ const state = {
       pop: 50000,
       stability: 86,
       infra: 91,
-      desc: "Абстрактный городской игровой узел. Его контроль и устойчивость рассчитываются условно; модель не содержит реальных маршрутов, целей или тактических параметров."
+      localSupport: 12,
+      history: [],
+      desc: "Абстрактный городской игровой узел. Его контроль и устойчивость рассчитываются условно."
     },
     {
       id: "don-east",
@@ -139,6 +157,8 @@ const state = {
       pop: 30000,
       stability: 64,
       infra: 58,
+      localSupport: 65,
+      history: [],
       desc: "Условное отображение части территории вне контроля правительства Украины на начало 2021 года; не является картой точных границ."
     },
     {
@@ -151,6 +171,8 @@ const state = {
       pop: 20000,
       stability: 59,
       infra: 53,
+      localSupport: 58,
+      history: [],
       desc: "Условная игровая зона со спорным фактическим контролем на начало сценария."
     }
   ]
@@ -175,6 +197,61 @@ let markers = {};
 let timer = null;
 let darkTiles = null;
 let lightTiles = null;
+
+
+// =============================
+// ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+// =============================
+
+function clamp(value, min = 0, max = 100) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function getNode(id) {
+  return state.nodes.find(node => node.id === id);
+}
+
+function getDateLabel() {
+  return state.date.toLocaleDateString("ru-RU", {
+    timeZone: "UTC"
+  });
+}
+
+function recordNodeHistory(node, title, description) {
+  if (!Array.isArray(node.history)) {
+    node.history = [];
+  }
+
+  node.history.unshift({
+    date: getDateLabel(),
+    title,
+    description
+  });
+
+  if (node.history.length > 20) {
+    node.history.pop();
+  }
+}
+
+function ensureNodeData() {
+  state.nodes.forEach(node => {
+    if (typeof node.localSupport !== "number") {
+      node.localSupport = 35;
+    }
+
+    if (!Array.isArray(node.history)) {
+      node.history = [];
+    }
+  });
+
+  if (!Array.isArray(state.events)) {
+    state.events = [];
+  }
+
+  if (!Array.isArray(state.achievements)) {
+    state.achievements = [];
+  }
+}
 
 
 // =============================
@@ -208,6 +285,8 @@ function initMap() {
 }
 
 function renderMarkers() {
+  if (!map) return;
+
   Object.values(markers).forEach(marker => {
     map.removeLayer(marker);
   });
@@ -248,10 +327,16 @@ function renderMarkers() {
   });
 }
 
-function selectNode(id) {
-  state.selected = id;
 
-  const node = state.nodes.find(x => x.id === id);
+// =============================
+// КАРТОЧКА ИГРОВОГО УЗЛА
+// =============================
+
+function selectNode(id) {
+  const node = getNode(id);
+  if (!node) return;
+
+  state.selected = id;
 
   $("locationPanel").innerHTML = `
     <div class="location-card">
@@ -286,6 +371,11 @@ function selectNode(id) {
           <b>${node.infra}%</b>
         </div>
 
+        <div class="loc-stat">
+          <span>Местная поддержка</span>
+          <b>${node.localSupport}%</b>
+        </div>
+
       </div>
 
       <div class="location-actions">
@@ -294,8 +384,8 @@ function selectNode(id) {
           Открыть подробную карточку →
         </button>
 
-        <button onclick="showToast('Контроль меняется только через абстрактные события кампании')">
-          Игровой статус и история
+        <button onclick="startTerritorialInitiative('${node.id}')">
+          Территориальная инициатива
         </button>
 
       </div>
@@ -314,7 +404,17 @@ function selectNode(id) {
 }
 
 window.openNodeDetails = id => {
-  const node = state.nodes.find(x => x.id === id);
+  const node = getNode(id);
+  if (!node) return;
+
+  const history = node.history.length
+    ? node.history.map(item => `
+        <div class="news-item">
+          <small>${item.date} · ${item.title}</small>
+          <p>${item.description}</p>
+        </div>
+      `).join("")
+    : '<p class="muted">История изменений пока пуста.</p>';
 
   openModal(
     node.name,
@@ -345,15 +445,15 @@ window.openNodeDetails = id => {
             <b>${node.pop.toLocaleString("ru-RU")}</b>
           </div>
 
+          <div class="modal-stat">
+            <small>Местная поддержка</small>
+            <b>${node.localSupport}%</b>
+          </div>
+
         </div>
 
-        <p>
-          История статуса и изменения контроля
-          фиксируются как игровые события.
-          В этой версии нет реальных деревень
-          в качестве целей, маршрутов движения
-          или боевых инструкций.
-        </p>
+        <h3>История статуса</h3>
+        ${history}
 
         <button
           class="modal-action secondary"
@@ -368,14 +468,211 @@ window.openNodeDetails = id => {
 
 
 // =============================
+// ТЕРРИТОРИАЛЬНЫЕ ИНИЦИАТИВЫ
+// =============================
+
+window.startTerritorialInitiative = id => {
+  const node = getNode(id);
+
+  if (!node) {
+    showToast("Игровой узел не найден");
+    return;
+  }
+
+  if (node.side === "ru") {
+    showToast("Этот узел уже имеет российский игровой статус");
+    return;
+  }
+
+  if (state.budget < 8) {
+    showToast("Недостаточно средств. Требуется 8 млрд ₽");
+    return;
+  }
+
+  openModal(
+    "Территориальная инициатива",
+    `
+      <div class="modal-content">
+
+        <p>
+          Инициатива представляет собой условный
+          дипломатический и общественно-политический процесс.
+          Результат зависит от местной поддержки,
+          стабильности и международных отношений.
+        </p>
+
+        <div class="modal-grid">
+
+          <div class="modal-stat">
+            <small>Игровой узел</small>
+            <b>${node.name}</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Текущий статус</small>
+            <b>${sideNames[node.side]}</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Местная поддержка</small>
+            <b>${node.localSupport}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Стабильность</small>
+            <b>${node.stability}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Международные отношения</small>
+            <b>${state.relations}%</b>
+          </div>
+
+          <div class="modal-stat">
+            <small>Стоимость инициативы</small>
+            <b>8 млрд ₽</b>
+          </div>
+
+        </div>
+
+        <p class="muted">
+          При успешном результате возможно согласованное
+          изменение игрового административного статуса.
+          Неудача может привести к снижению поддержки
+          и ухудшению международных отношений.
+        </p>
+
+        <button
+          class="modal-action"
+          onclick="resolveTerritorialInitiative('${node.id}')">
+          Подтвердить инициативу
+        </button>
+
+        <button
+          class="modal-action secondary"
+          onclick="closeModal()">
+          Отмена
+        </button>
+
+      </div>
+    `
+  );
+};
+
+window.resolveTerritorialInitiative = id => {
+  const node = getNode(id);
+
+  if (!node) return;
+
+  if (node.side === "ru") {
+    closeModal();
+    showToast("Узел уже имеет этот статус");
+    return;
+  }
+
+  if (state.budget < 8) {
+    closeModal();
+    showToast("Недостаточно средств");
+    return;
+  }
+
+  state.budget -= 8;
+  state.diplomacy++;
+
+  // Условный показатель политической приемлемости.
+  // Это не модель реального поведения населения.
+  const score =
+    node.localSupport * 0.45 +
+    node.stability * 0.20 +
+    state.relations * 0.20 +
+    state.support * 0.15;
+
+  const roll = Math.random() * 100;
+  const previousSide = node.side;
+
+  if (score >= 58 && roll <= score) {
+    node.side = "ru";
+
+    node.stability = clamp(node.stability - 4);
+    node.localSupport = clamp(node.localSupport + 3);
+
+    state.relations = clamp(state.relations - 7);
+    state.support = clamp(state.support - 1);
+
+    recordNodeHistory(
+      node,
+      "Согласованное изменение статуса",
+      "В рамках альтернативного сценария достигнуто условное соглашение об изменении административного статуса."
+    );
+
+    addEvent(
+      "Изменение игрового статуса",
+      `${node.name}: достигнуто условное соглашение об изменении административного статуса. Международные отношения ухудшились.`
+    );
+
+    showToast("Инициатива завершилась успешно");
+
+  } else if (score >= 38 && roll <= score + 22) {
+    node.side = "neutral";
+
+    node.stability = clamp(node.stability - 2);
+    node.localSupport = clamp(node.localSupport - 2);
+
+    state.relations = clamp(state.relations - 3);
+
+    recordNodeHistory(
+      node,
+      "Переход к нейтральному статусу",
+      "Стороны согласились временно оставить вопрос управления открытым."
+    );
+
+    addEvent(
+      "Нейтральный статус",
+      `${node.name}: стороны не достигли окончательного соглашения. Установлен временный нейтральный статус.`
+    );
+
+    showToast("Узел получил нейтральный статус");
+
+  } else {
+    node.stability = clamp(node.stability - 3);
+    node.localSupport = clamp(node.localSupport - 4);
+
+    state.relations = clamp(state.relations - 5);
+    state.support = clamp(state.support - 2);
+
+    recordNodeHistory(
+      node,
+      "Инициатива не принята",
+      "Переговорный процесс не получил достаточной поддержки. Статус узла не изменился."
+    );
+
+    addEvent(
+      "Дипломатическая неудача",
+      `${node.name}: инициатива не получила достаточной поддержки. Статус остался прежним.`
+    );
+
+    showToast("Инициатива не получила поддержки");
+  }
+
+  closeModal();
+
+  renderMarkers();
+  render();
+  autoSave();
+
+  if (state.selected) {
+    selectNode(state.selected);
+  }
+};
+
+
+// =============================
 // ОБНОВЛЕНИЕ ИНТЕРФЕЙСА
 // =============================
 
 function render() {
   $("dateLabel").textContent =
-    state.date.toLocaleDateString("ru-RU", {
-      timeZone: "UTC"
-    });
+    getDateLabel();
 
   $("dayTag").textContent =
     `ДЕНЬ ${state.day}`;
@@ -393,7 +690,7 @@ function render() {
     state.relations + "%";
 
   $("budgetBar").style.width =
-    Math.max(0, Math.min(100, state.budget)) + "%";
+    clamp(state.budget, 0, 100) + "%";
 
   $("supportBar").style.width =
     state.support + "%";
@@ -474,10 +771,7 @@ function renderControlSummary() {
 
 function addEvent(title, text) {
   state.events.unshift({
-    date: state.date.toLocaleDateString(
-      "ru-RU",
-      { timeZone: "UTC" }
-    ),
+    date: getDateLabel(),
     title,
     text
   });
@@ -533,19 +827,18 @@ function randomEvent() {
     events[Math.floor(Math.random() * events.length)];
 
   if (event[0] === "Общественное мнение") {
-    state.support = Math.max(
+    state.support = clamp(
+      state.support + (Math.random() > 0.5 ? 1 : -2),
       20,
-      Math.min(
-        90,
-        state.support + (Math.random() > 0.5 ? 1 : -2)
-      )
+      90
     );
   }
 
   if (event[0] === "Энергетический рынок") {
-    state.budget = Math.max(
+    state.budget = clamp(
+      state.budget + (Math.random() > 0.5 ? 3 : -3),
       0,
-      state.budget + (Math.random() > 0.5 ? 3 : -3)
+      250
     );
   }
 
@@ -554,17 +847,14 @@ function randomEvent() {
 
 
 // =============================
-// ИИ УКРАИНЫ
+// ИИ
 // =============================
 
 function aiDecision() {
   const choices = [
     "Украинское командование усилило дипломатическую активность и запросило дополнительные международные консультации.",
-
     "ИИ пересмотрел экономические приоритеты и направил ресурсы на устойчивость инфраструктуры.",
-
     "Украинское командование повысило готовность гражданских служб и усилило информационную работу.",
-
     "ИИ выбрал осторожную стратегию сохранения ресурсов и поддержания внутренней стабильности."
   ];
 
@@ -575,6 +865,15 @@ function aiDecision() {
     "Решение ИИ",
     state.aiMood
   );
+
+  // ИИ постепенно меняет общественные показатели узлов.
+  state.nodes.forEach(node => {
+    if (node.side === "ua" || node.side === "neutral") {
+      node.stability = clamp(
+        node.stability + (Math.random() > 0.5 ? 1 : -1)
+      );
+    }
+  });
 }
 
 
@@ -582,9 +881,7 @@ function aiDecision() {
 // ИГРОВОЕ ВРЕМЯ
 // =============================
 
-function tick() {
-  if (state.paused) return;
-
+function advanceDay() {
   state.date.setUTCDate(
     state.date.getUTCDate() + 1
   );
@@ -594,38 +891,30 @@ function tick() {
   const income =
     state.economyFocus === "growth" ? 2 : 1;
 
-  state.budget = Math.max(
+  state.budget = clamp(
+    state.budget +
+    income -
+    (state.economyFocus === "defense" ? 2 : 1),
     0,
-    Math.min(
-      250,
-      state.budget +
-      income -
-      (state.economyFocus === "defense" ? 2 : 1)
-    )
+    250
   );
 
-  state.supply = Math.max(
+  state.supply = clamp(
+    state.supply + (Math.random() > 0.45 ? 1 : -1),
     25,
-    Math.min(
-      100,
-      state.supply + (Math.random() > 0.45 ? 1 : -1)
-    )
+    100
   );
 
-  state.stability = Math.max(
+  state.stability = clamp(
+    state.stability + (Math.random() > 0.55 ? 1 : -1),
     20,
-    Math.min(
-      100,
-      state.stability + (Math.random() > 0.55 ? 1 : -1)
-    )
+    100
   );
 
-  state.ai = Math.max(
+  state.ai = clamp(
+    state.ai + (Math.random() > 0.5 ? 2 : -1),
     10,
-    Math.min(
-      95,
-      state.ai + (Math.random() > 0.5 ? 2 : -1)
-    )
+    95
   );
 
   if (Math.random() < 0.23) {
@@ -636,8 +925,18 @@ function tick() {
     aiDecision();
   }
 
+  if (Math.random() < 0.10) {
+    state.nodes.forEach(node => {
+      if (node.side !== "ru") {
+        node.localSupport = clamp(
+          node.localSupport + (Math.random() > 0.5 ? 1 : -1)
+        );
+      }
+    });
+  }
+
   if (
-    state.day === 7 &&
+    state.day >= 7 &&
     !state.achievements.includes("week")
   ) {
     state.achievements.push("week");
@@ -648,8 +947,14 @@ function tick() {
     );
   }
 
+  renderMarkers();
   render();
   autoSave();
+}
+
+function tick() {
+  if (state.paused) return;
+  advanceDay();
 }
 
 function setPaused(value) {
@@ -660,6 +965,7 @@ function setPaused(value) {
 
   if (timer) {
     clearInterval(timer);
+    timer = null;
   }
 
   if (!value) {
@@ -671,25 +977,7 @@ function setPaused(value) {
 }
 
 function tickForced() {
-  state.date.setUTCDate(
-    state.date.getUTCDate() + 1
-  );
-
-  state.day++;
-
-  state.budget = Math.max(
-    0,
-    state.budget +
-    (state.economyFocus === "growth" ? 2 : 1) -
-    (state.economyFocus === "defense" ? 2 : 1)
-  );
-
-  if (Math.random() < 0.5) {
-    randomEvent();
-  }
-
-  render();
-  autoSave();
+  advanceDay();
 }
 
 
@@ -700,7 +988,6 @@ function tickForced() {
 function openModal(title, html) {
   $("modalTitle").textContent = title;
   $("modalBody").innerHTML = html;
-
   $("modalBackdrop").classList.remove("hidden");
 }
 
@@ -979,7 +1266,7 @@ window.diplomaticMove = kind => {
 
   if (kind === "talks") {
     state.relations =
-      Math.min(100, state.relations + 5);
+      clamp(state.relations + 5);
 
     state.budget =
       Math.max(0, state.budget - 2);
@@ -991,10 +1278,10 @@ window.diplomaticMove = kind => {
 
   } else {
     state.relations =
-      Math.min(100, state.relations + 3);
+      clamp(state.relations + 3);
 
     state.support =
-      Math.min(100, state.support + 2);
+      clamp(state.support + 2);
 
     addEvent(
       "Гуманитарная инициатива",
@@ -1020,10 +1307,10 @@ window.setEconomy = mode => {
 
 window.publicBriefing = () => {
   state.support =
-    Math.min(100, state.support + 2);
+    clamp(state.support + 2);
 
   state.stability =
-    Math.min(100, state.stability + 1);
+    clamp(state.stability + 1);
 
   addEvent(
     "Открытый брифинг",
@@ -1067,6 +1354,8 @@ function loadState(data) {
 
   state.date = new Date(data.date);
   state.paused = true;
+
+  ensureNodeData();
 
   setPaused(true);
 
